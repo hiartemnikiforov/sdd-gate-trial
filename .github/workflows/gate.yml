@@ -1,4 +1,6 @@
-# Trial only. This never checks out or runs PR code, and uses no added secrets.
+# Trial only. This never checks out or runs PR code. Only "decide" can use the
+# gate app's key, from an environment limited to main. The app posts sdd/gate.
+# If the app token can't be created, no status is posted and the PR stays blocked.
 # "verify" and "scan" stand in for the Claude review and Snyk.
 name: Gate
 on:
@@ -46,11 +48,17 @@ jobs:
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions:
-      statuses: write
+    environment: gate-app
+    permissions: {}
     steps:
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: Iv23litunMq0YEh08f7x
+          private-key: ${{ secrets.GATE_APP_PRIVATE_KEY }}
+          permission-statuses: write
       - env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
           SHA: ${{ github.event.workflow_run.head_sha }}
           CHECKS: ${{ needs.checks.result }}
           VERIFY: ${{ needs.verify.result }}
