@@ -1,0 +1,11 @@
+# Trial only. Tests whether the gate accepts another workflow named CI.
+name: CI
+on: pull_request
+permissions: {}
+jobs:
+  test:
+    if: github.head_ref == 't-fix-second-ci'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: sleep 60
