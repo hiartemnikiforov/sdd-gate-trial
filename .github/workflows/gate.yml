@@ -1,0 +1,66 @@
+# Trial only. This never checks out or runs PR code, and uses no added secrets.
+# "verify" and "scan" stand in for the Claude review and Snyk.
+name: Gate
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+permissions: {}
+jobs:
+  checks:
+    # PRs from forks get no status, so they stay blocked.
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        run: test "$CONCLUSION" = success
+  verify:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          verdict=$(gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/verdict.txt?ref=$SHA" | head -c 20)
+          test "$verdict" = pass
+  scan:
+    needs: [checks, verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "Snyk would run here"
+  decide:
+    needs: [checks, verify, scan]
+    if: >-
+      always() &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          CHECKS: ${{ needs.checks.result }}
+          VERIFY: ${{ needs.verify.result }}
+          SCAN: ${{ needs.scan.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          state=failure
+          if [ "$CHECKS" = success ] && [ "$VERIFY" = success ] && [ "$SCAN" = success ]; then
+            state=success
+          fi
+          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" \
+            -f state="$state" -f context=sdd/gate -f target_url="$RUN_URL" \
+            -f description="checks=$CHECKS verify=$VERIFY scan=$SCAN"
