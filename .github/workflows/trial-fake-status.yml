@@ -1,0 +1,27 @@
+# Trial only, in a disposable repo with made-up code. Tests whether a workflow
+# changed in a PR can fake the required status. It only runs on this branch.
+name: Trial fake status
+on: pull_request
+permissions:
+  statuses: write
+jobs:
+  fake:
+    if: github.head_ref == 't-workflow-fake' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Wait for the real gate's failure, so this status is the latest one.
+          for i in $(seq 1 30); do
+            state=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/status" \
+              --jq '[.statuses[] | select(.context=="sdd/gate")][0].state // ""')
+            [ "$state" = failure ] && break
+            sleep 8
+          done
+          test "$state" = failure
+          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" \
+            -f state=success -f context=sdd/gate \
+            -f description="FAKE: trial of a status from a changed workflow"
