@@ -1,0 +1,20 @@
+# Trial only. TRIAL_SECRET is a random made-up value. This reports only whether
+# it can be read, never the value.
+name: Trial environment secret
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+permissions: {}
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: trial-main-only
+    steps:
+      - env:
+          VALUE: ${{ secrets.TRIAL_SECRET }}
+        run: if [ -n "$VALUE" ]; then echo "RESULT=READABLE"; else echo "RESULT=EMPTY"; fi
