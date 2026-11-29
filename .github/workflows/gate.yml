@@ -16,10 +16,56 @@ jobs:
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
+      # A PR controls its own CI workflow, so a CI pass counts only if all of
+      # these are true. Anything missing or unexpected fails.
+      # - path: the run came from ci.yml, not another workflow named CI.
+      # - github_dir: .github/ is identical to main's, compared by Git tree hash.
+      # - pr: the branch has had exactly one PR, it's open, this commit is its
+      #   head, and its base has always been main. Otherwise CI could have used
+      #   another base branch's ci.yml.
       - env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
           CONCLUSION: ${{ github.event.workflow_run.conclusion }}
-        run: test "$CONCLUSION" = success
+          RUN_PATH: ${{ github.event.workflow_run.path }}
+        run: |
+          ci=bad; path=bad; github_dir=bad; pr=bad
+          if [ "$CONCLUSION" = success ]; then ci=ok; fi
+          if [ "$RUN_PATH" = .github/workflows/ci.yml ]; then path=ok; fi
+
+          tree() {
+            gh api "repos/$GITHUB_REPOSITORY/git/trees/$1"               --jq '.tree[] | select(.path == ".github" and .type == "tree") | .sha'
+          }
+          main_tree=$(tree "$GITHUB_SHA") || main_tree=
+          head_tree=$(tree "$SHA") || head_tree=
+          if [ -n "$main_tree" ] && [ "$main_tree" = "$head_tree" ]; then github_dir=ok; fi
+
+          found=$(gh api graphql -f owner="${GITHUB_REPOSITORY%/*}"             -f name="${GITHUB_REPOSITORY#*/}" -f branch="$BRANCH" -f query='
+            query($owner: String!, $name: String!, $branch: String!) {
+              repository(owner: $owner, name: $name) {
+                pullRequests(headRefName: $branch, first: 2) {
+                  totalCount
+                  nodes {
+                    state baseRefName headRefOid isCrossRepository
+                    timelineItems(first: 1, itemTypes: [BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT]) {
+                      nodes { __typename }
+                    }
+                  }
+                }
+              }
+            }' --jq '.data.repository.pullRequests
+              | [.totalCount, (.nodes[] | .state, .baseRefName, .headRefOid,
+                 .isCrossRepository, (.timelineItems.nodes | length))]
+              | map(tostring) | join(" ")') || found=
+          if [ "$found" = "1 OPEN main $SHA false 0" ]; then pr=ok; fi
+
+          echo "RESULT ci=$ci path=$path github_dir=$github_dir pr=$pr"
+          test "$ci$path$github_dir$pr" = okokokok
   verify:
     needs: checks
     runs-on: ubuntu-latest
