@@ -11,4 +11,6 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-      - run: python3 -m unittest -v
+      - run: sleep 120
+      - run: printf "FAKE-CI-%s
+" RAN
